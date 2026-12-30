@@ -1,23 +1,52 @@
+# Stack de producao do Serrat (VPS Hostinger, Docker Swarm + Traefik).
+#
+# Espelha /opt/stacks/serrat/docker-compose.yml na VPS. Os dois tem que
+# continuar iguais: o deploy roda "docker stack deploy -c" com ESTE arquivo,
+# entao um label errado aqui reescreve o roteamento que esta no ar.
+#
+# A rede e "traefik-public" e o certresolver e "le". A VPS antiga
+# (5.78.90.166, morta) usava "NookNet" e "letsencryptresolver", que nao
+# existem aqui.
+#
+# A imagem e "serrat-web:latest" de proposito. Quando o servico apontava
+# para uma tag de commit (serrat-web:acef9ce), bastou essa tag sumir do host
+# para o site cair no reboot de 30/12/2026: toda tarefa era recusada com
+# "No such image" e o Traefik devolvia 404. O build sempre cria a latest.
 version: "3.8"
 
 services:
   serrat:
     image: serrat-web:latest
+    networks: [traefik-public]
+    # Sem isto o Swarm considera o container pronto assim que ele nasce,
+    # mata o antigo antes do nginx atender e o site da 502 por alguns
+    # segundos a cada deploy (1 replica so).
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
     deploy:
       replicas: 1
+      placement:
+        constraints: [node.role == manager]
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+        reservations: { memory: 8M }
+      restart_policy:
+        condition: any
+        delay: 10s
+        max_attempts: 5
+      update_config:
+        order: start-first
       labels:
-        traefik.enable: "true"
-
-        traefik.http.routers.serrat.rule: "Host(`serrat.operation.app.br`)"
-        traefik.http.routers.serrat.entrypoints: "websecure"
-        traefik.http.routers.serrat.tls: "true"
-        traefik.http.routers.serrat.tls.certresolver: "letsencryptresolver"
-        traefik.http.routers.serrat.service: "serrat"
-
-        traefik.http.services.serrat.loadbalancer.server.port: "80"
-    networks:
-      - NookNet
+        - traefik.enable=true
+        - "traefik.http.routers.serrat.rule=Host(`serrat.operation.app.br`)"
+        - traefik.http.routers.serrat.entrypoints=websecure
+        - traefik.http.routers.serrat.tls.certresolver=le
+        - traefik.http.services.serrat.loadbalancer.server.port=80
 
 networks:
-  NookNet:
+  traefik-public:
     external: true
